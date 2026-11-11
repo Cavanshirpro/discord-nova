@@ -43,7 +43,7 @@ if(NOVA_DISCORD_SOURCE)
 else()
     FetchContent_Declare(discord_self
         GIT_REPOSITORY https://github.com/Cavanshirpro/discord.cpp-self.git
-        GIT_TAG 914662b2c74440bb0c0bdc9355e9ba41e57d024b) # v0.2.2 + browser/media transport and decompression fix
+        GIT_TAG f40dd9fd8c67c89ee82af0aca0f2f880bb68c374) # v0.2.2 + transport fixes and live media input switching
     FetchContent_MakeAvailable(discord_self)
 endif()
 
@@ -87,13 +87,13 @@ if(NOVA_BUILD_GUI)
 endif()
 
 if(NOVA_BUILD_TUI)
-    add_executable(discord-nova-tui src/tui/main.cpp src/tui/backend.cpp src/tui/app.cpp)
+    add_executable(discord-nova-tui src/tui/main.cpp src/tui/backend.cpp src/tui/app.cpp src/tui/capture.cpp)
     target_link_libraries(discord-nova-tui PRIVATE nova_core)
     if(NOT MSVC)
         target_compile_options(discord-nova-tui PRIVATE -O1 -Wall -Wextra -Wno-missing-field-initializers)
     endif()
     if(WIN32)
-        target_link_libraries(discord-nova-tui PRIVATE comdlg32 shell32 user32)
+        target_link_libraries(discord-nova-tui PRIVATE comdlg32 shell32 user32 ole32 oleaut32 strmiids uuid)
     endif()
     if(MINGW)
         target_link_options(discord-nova-tui PRIVATE -municode)

@@ -1,5 +1,6 @@
 #pragma once
 #include "backend.hpp"
+#include "capture.hpp"
 #include "input.hpp"
 #include "text.hpp"
 #include <chrono>
@@ -47,6 +48,8 @@ class App {
       filter_, friend_filter_;
   Json profile_ = Json::object();
   Editor prompt_;
+  std::vector<CaptureChoice> capture_choices_;
+  std::string capture_kind_;
   int focus_ = 1, guild_index_ = 0, channel_index_ = 0, friend_index_ = 0,
       scroll_ = 0, modal_index_ = 0;
   bool demo_ = false, live_ = false, media_active_ = false, composing_ = false,
@@ -88,6 +91,7 @@ class App {
   void draw_modal(Canvas &canvas);
   void draw_sidebar(Canvas &canvas, Rect area);
   void media_action(std::string action, Json data = Json::object());
+  void choose_capture(const std::string &kind);
 
 public:
   App(Backend *backend, Json config, std::filesystem::path config_path = {},

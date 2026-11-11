@@ -65,6 +65,17 @@ Prepare those dependencies, add their prefix to `CMAKE_PREFIX_PATH`, then enable
 when joining; it does not substitute simulated voice in an account session.
 The maintainer's adopted Windows build enables both native media and browser TLS.
 
+On Windows, join a voice channel and open the **Ses** panel with F4. **Dosya
+kapat** stops outgoing audio and video files in one click. **Mikrofon** and
+**Kamera** list DirectShow devices. **Pencere** lists visible windows and
+**Ekran** offers the entire Windows desktop across monitors. Select an entry
+with a click or Enter to start it. Use **Ses kapat** or **Video kapat** to stop
+the corresponding file or device. The Ctrl+K palette offers the same commands
+for keyboard use. Switching video between camera and Go Live leaves microphone
+audio, voice reception and recording running. Live sources are selected for
+the voice session and cleared from saved startup settings. Windows live
+capture needs FFmpeg with `dshow` and `gdigrab`.
+
 The TUI persists drafts to `drafts.json` beside its configuration. Settings and
 last selections use `config.json`; recordings/cache are also local. These paths
 are ignored by Git. The optional event log records operation/status/error codes,

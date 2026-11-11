@@ -448,6 +448,10 @@ void App::apply(const Json &e) {
     note("Tercih bir sonraki ses bağlantısına uygulanacak.");
   } else if (type == "media_stopped") {
     media_active_ = false;
+    if (e.contains("data")) {
+      config_.update(e["data"]);
+      mark();
+    }
     voice_["transports"] = Json::object();
     voice_["participants"] = Json::array();
     voice_["streams"] = Json::array();
@@ -463,8 +467,8 @@ void App::apply(const Json &e) {
                           .value("voice", Json::object())
                           .value("connected", false);
       for (auto key : {"guild_id", "channel_id", "video_source", "audio_source",
-                       "play_received_audio", "voice_audio", "stream_audio",
-                       "camera", "go_live"})
+                       "video_format", "audio_format", "play_received_audio",
+                       "voice_audio", "stream_audio", "camera", "go_live"})
         if (data.contains(key) && config_[key] != data[key]) {
           config_[key] = data[key];
           mark();
@@ -486,8 +490,14 @@ void App::apply(const Json &e) {
       config_["go_live"] = data.at("go_live");
       mark();
       note("Kamera/yayın tercihi bağlantı korunarak değiştirildi.");
-    } else if (event == "sources_changed")
+    } else if (event == "sources_changed") {
+      for (auto key : {"video_source", "audio_source", "video_format",
+                       "audio_format", "camera", "go_live"})
+        config_[key] = data.at(key);
+      mark();
       note("Medya kaynakları değiştirildi.");
+    } else if (event == "preparing_source")
+      note("Yeni kaynak hazırlanıyor…");
     else if (event.find("error") != std::string::npos)
       note(str(data, "message", event), true);
   }
@@ -502,6 +512,13 @@ std::vector<Json> App::palette() const {
       {"stop_record", "Kaydı bitir"},
       {"video", "Video dosyasını değiştir"},
       {"audio", "Ses dosyasını değiştir"},
+      {"files_off", "Ses ve video dosyalarını kapat"},
+      {"audio_off", "Ses kaynağını kapat"},
+      {"video_off", "Video kaynağını kapat"},
+      {"microphone", "Mikrofon seç"},
+      {"webcam", "Kamera seç"},
+      {"window", "Pencere paylaş"},
+      {"screen", "Tüm ekranları paylaş"},
       {"mute", "Gönderilen sesi sustur / aç"},
       {"deaf", "Gelen sesi kapat / aç"},
       {"playback", "Yerel sesi kapat / aç"},
@@ -559,6 +576,10 @@ void App::media_action(std::string action, Json data) {
   if (backend_)
     backend_->media(std::move(action), std::move(data));
   else {
+    if (action == "sources" || action == "mode") {
+      config_.update(data);
+      mark();
+    }
     if (action == "deaf")
       voice_["self_deaf"] = data.value("value", false);
     if (action == "mute")
@@ -575,6 +596,41 @@ void App::media_action(std::string action, Json data) {
         media_active_ && voice_.value("play_received_audio", false) &&
         !voice_.value("self_deaf", false);
     note("Demo: medya işlemi simüle edildi; dosya yazılmadı.");
+  }
+}
+void App::choose_capture(const std::string &kind) {
+  if (!media_active_) {
+    note("Canlı kaynak seçmeden önce ses kanalına katıl.", true);
+    return;
+  }
+  try {
+    if (demo_) {
+      const bool audio = kind == "microphone";
+      const bool screen = kind == "screen" || kind == "window";
+      capture_choices_ = {{audio    ? "Demo mikrofonu"
+                           : screen ? "Demo ekranı"
+                                    : "Demo kamerası",
+                           screen  ? "desktop"
+                           : audio ? "audio=demo"
+                                   : "video=demo",
+                           screen ? "gdigrab" : "dshow"}};
+    } else
+      capture_choices_ = nova::capture_choices(kind);
+    if (capture_choices_.empty()) {
+#ifdef _WIN32
+      note("Seçilebilecek açık pencere veya aygıt bulunamadı.", true);
+#else
+      note("Canlı kaynak seçimi bu sürümde Windows'ta kullanılabilir.", true);
+#endif
+      return;
+    }
+    capture_kind_ = kind;
+    ask("capture", kind == "microphone" ? "Mikrofon seç"
+                   : kind == "webcam"   ? "Kamera seç"
+                   : kind == "window"   ? "Paylaşılacak pencereyi seç"
+                                        : "Tüm ekranları paylaş");
+  } catch (const std::exception &e) {
+    note(e.what(), true);
   }
 }
 void App::command(std::string action) {
@@ -611,10 +667,34 @@ void App::command(std::string action) {
     ask("dm", "DM açılacak kullanıcı ID");
   else if (action == "video")
     ask("video", "Video dosyası · F2 dosya seçer",
-        str(config_, "video_source"));
+        str(config_, "video_format").empty() ? str(config_, "video_source")
+                                             : "");
   else if (action == "audio")
-    ask("audio", "Ses dosyası · F2 dosya seçer", str(config_, "audio_source"));
-  else if (action == "record")
+    ask("audio", "Ses dosyası · F2 dosya seçer",
+        str(config_, "audio_format").empty() ? str(config_, "audio_source")
+                                             : "");
+  else if (action == "microphone" || action == "webcam" || action == "window" ||
+           action == "screen")
+    choose_capture(action);
+  else if (action == "files_off" || action == "audio_off" ||
+           action == "video_off") {
+    Json inputs = Json::object();
+    if (action == "audio_off" ||
+        (action == "files_off" && str(config_, "audio_format").empty() &&
+         !str(config_, "audio_source").empty())) {
+      inputs["audio_source"] = "";
+      inputs["audio_format"] = "";
+    }
+    if (action == "video_off" ||
+        (action == "files_off" && str(config_, "video_format").empty() &&
+         !str(config_, "video_source").empty())) {
+      inputs["video_source"] = "";
+      inputs["video_format"] = "";
+      inputs["camera"] = inputs["go_live"] = false;
+    }
+    if (!inputs.empty())
+      media_action("sources", std::move(inputs));
+  } else if (action == "record")
     ask("record", "Kayıt süresi: ses video (saniye)", "20 10");
   else if (action == "stop_record")
     media_action("stop_record");
@@ -632,15 +712,20 @@ void App::command(std::string action) {
                                 "play_received_audio",
                                 config_.value("play_received_audio", false))}});
   else if (action == "camera" || action == "stream") {
-    if (str(config_, "video_source").empty()) {
-      note("Önce bir video dosyası seç.", true);
+    const bool camera = action == "camera";
+    const auto format = str(config_, "video_format");
+    if (str(config_, "video_source").empty() || !format.empty()) {
+      if ((camera && format == "dshow" && config_.value("camera", false)) ||
+          (!camera && format == "gdigrab" && config_.value("go_live", false)))
+        command("video_off");
+      else
+        choose_capture(camera ? "webcam" : "window");
       return;
     }
-    config_[action == "camera" ? "camera" : "go_live"] =
-        !config_.value(action == "camera" ? "camera" : "go_live", true);
-    media_action("mode", {{"camera", config_.value("camera", true)},
-                          {"go_live", config_.value("go_live", true)}});
-    mark();
+    const bool camera_on = config_.value("camera", true);
+    const bool stream_on = config_.value("go_live", true);
+    media_action("mode", {{"camera", camera ? !camera_on : camera_on},
+                          {"go_live", camera ? stream_on : !stream_on}});
   } else if (action == "folder") {
     auto path = root_ / "recordings";
     std::filesystem::create_directories(path);
@@ -701,6 +786,27 @@ void App::submit_prompt() {
             list[size_t(std::clamp(modal_index_, 0, int(list.size() - 1)))]);
       return;
     }
+    if (kind == "capture") {
+      if (capture_choices_.empty())
+        return;
+      if (!media_active_)
+        throw std::runtime_error(
+            "Ses bağlantısı kapandı. Kaynak seçimi iptal edildi.");
+      const auto &choice = capture_choices_.at(size_t(
+          std::clamp(modal_index_, 0, int(capture_choices_.size()) - 1)));
+      if (!choice.available())
+        throw std::runtime_error("Bu pencere artık açık değil. Yeniden seç.");
+      if (capture_kind_ == "microphone")
+        media_action("sources", {{"audio_source", choice.source},
+                                 {"audio_format", choice.format}});
+      else
+        media_action("sources", {{"video_source", choice.source},
+                                 {"video_format", choice.format},
+                                 {"camera", capture_kind_ == "webcam"},
+                                 {"go_live", capture_kind_ != "webcam"}});
+      prompt_kind_.clear();
+      return;
+    }
     if (kind == "profile") {
       if (backend_ && !profile_user_.empty())
         backend_->dm(profile_user_);
@@ -727,16 +833,10 @@ void App::submit_prompt() {
       if (!value.empty() &&
           !std::filesystem::is_regular_file(media_example::path(value)))
         throw std::runtime_error("Dosya bulunamadı. F2 ile seçebilirsin.");
-      std::string video =
-                      kind == "video" ? value : str(config_, "video_source"),
-                  audio =
-                      kind == "audio" ? value : str(config_, "audio_source");
-      media_action("sources", {{"video", video}, {"audio", audio}});
-      if (!media_active_) {
-        config_["video_source"] = video;
-        config_["audio_source"] = audio;
-        mark();
-      }
+      Json inputs{{kind + "_source", value}, {kind + "_format", ""}};
+      if (kind == "video" && value.empty())
+        inputs["camera"] = inputs["go_live"] = false;
+      media_action("sources", std::move(inputs));
     } else if (kind == "record") {
       std::istringstream in(value);
       int audio = 0, video = 0;
@@ -852,6 +952,13 @@ void App::input(const Input &in) {
   }
   if (in.mouse) {
     if (!prompt_kind_.empty()) {
+      if (prompt_kind_ == "capture" && !in.wheel)
+        for (auto it = hits_.rbegin(); it != hits_.rend(); ++it)
+          if (it->action == "capture" && it->rect.has(in.x, in.y)) {
+            modal_index_ = it->index;
+            submit_prompt();
+            return;
+          }
       if (prompt_kind_ == "palette")
         for (auto it = hits_.rbegin(); it != hits_.rend(); ++it)
           if (it->action == "palette" && it->rect.has(in.x, in.y)) {
@@ -945,7 +1052,8 @@ void App::input(const Input &in) {
 #endif
       return;
     }
-    if (prompt_kind_ == "delete" || prompt_kind_ == "profile")
+    if (prompt_kind_ == "delete" || prompt_kind_ == "profile" ||
+        prompt_kind_ == "capture")
       return;
     if (key == "BACKSPACE")
       prompt_.erase();
@@ -1179,7 +1287,17 @@ void App::save() {
   config_["ui_guild_id"] = guild_;
   config_["ui_text_channel_id"] = text_channel_;
   config_["auto_join_voice"] = false;
-  write_json(config_path_, config_);
+  auto saved_config = config_;
+  for (const std::string kind : {"audio", "video"}) {
+    // Devices and window handles are session choices, not startup sources.
+    if (!str(config_, (kind + "_format").c_str()).empty()) {
+      saved_config[kind + "_source"] = "";
+      if (kind == "video")
+        saved_config["camera"] = saved_config["go_live"] = false;
+    }
+    saved_config.erase(kind + "_format");
+  }
+  write_json(config_path_, saved_config);
   Json drafts = Json::object();
   for (const auto &[channel, draft] : drafts_)
     if (!draft.edit.text.empty())
@@ -1359,7 +1477,7 @@ void App::draw_voice(Canvas &c, Rect a) {
             : "Soldan bir ses kanalına Enter ile katıl. Alt+J: ID ile katıl.",
         Dim, Base, a.w - 4);
   c.line(a.x, a.y + 2, a.w);
-  int y = a.y + 4;
+  int y = a.y + 3;
   int card_w = a.w - 4;
   auto button = [&](int x, int row, int w, std::string label,
                     std::string action, Tone tone = Accent) {
@@ -1367,28 +1485,50 @@ void App::draw_voice(Canvas &c, Rect a) {
     c.put(x + 1, row, label, tone, Raised, w - 2);
     hits_.push_back({{x, row, w, 1}, std::move(action)});
   };
-  c.box({a.x + 2, y, card_w, 5}, "ÇIKIŞLAR", Accent, Raised);
-  c.put(a.x + 4, y + 1,
-        "Video  " +
-            fit(str(config_, "video_source", "seçilmedi"), card_w - 12, true),
-        Text, Raised, card_w - 4);
-  c.put(a.x + 4, y + 2,
-        "Ses    " +
-            fit(str(config_, "audio_source", "seçilmedi"), card_w - 12, true),
-        Text, Raised, card_w - 4);
-  c.put(a.x + 4, y + 3, "Alt+V video seç · Alt+A ses seç · F2 dosya seçici",
-        Dim, Raised, card_w - 4);
-  y += 7;
-  int button_w = std::max(10, (card_w - 2) / 2);
-  button(a.x + 2, y, button_w,
+  const auto video_format = str(config_, "video_format");
+  const auto audio_format = str(config_, "audio_format");
+  const auto video = str(config_, "video_source");
+  const auto audio = str(config_, "audio_source");
+  const auto video_label =
+      video.empty()             ? "Kapalı"
+      : video_format == "dshow" ? "Canlı kamera"
+      : video_format == "gdigrab"
+          ? (video == "desktop" ? "Tüm ekranlar" : "Seçili pencere")
+          : video;
+  const auto audio_label = audio.empty()             ? "Kapalı"
+                           : audio_format == "dshow" ? "Canlı mikrofon"
+                                                     : audio;
+  c.box({a.x + 2, y, card_w, 8}, "KAYNAKLAR", Accent, Raised);
+  c.put(a.x + 4, y + 1, "Video  " + fit(video_label, card_w - 12, true), Text,
+        Raised, card_w - 4);
+  c.put(a.x + 4, y + 2, "Ses    " + fit(audio_label, card_w - 12, true), Text,
+        Raised, card_w - 4);
+  const int column = (card_w - 2) / 3;
+  auto source_button = [&](int index, int row, const char *label,
+                           const char *action, Tone tone = Accent) {
+    button(a.x + 3 + index * column, y + row, column, label, action, tone);
+  };
+  source_button(0, 3, "Ses dosyası", "audio");
+  source_button(1, 3, "Mikrofon", "microphone",
+                audio_format == "dshow" ? Mint : Accent);
+  source_button(2, 3, "Ses kapat", "audio_off", Dim);
+  source_button(0, 4, "Video dosyası", "video");
+  source_button(1, 4, "Kamera", "webcam",
+                video_format == "dshow" ? Mint : Accent);
+  source_button(2, 4, "Video kapat", "video_off", Dim);
+  source_button(0, 5, "Pencere", "window");
+  source_button(1, 5, "Ekran", "screen");
+  source_button(2, 5, "Dosya kapat", "files_off", Amber);
+  const int button_w = (card_w - 2) / 2;
+  button(a.x + 3, y + 6, button_w,
          std::string(config_.value("camera", true) ? "● Kamera açık"
                                                    : "○ Kamera kapalı"),
          "camera", config_.value("camera", true) ? Mint : Dim);
-  button(a.x + 3 + button_w, y, button_w,
+  button(a.x + 3 + button_w, y + 6, button_w,
          std::string(config_.value("go_live", true) ? "● Go Live açık"
                                                     : "○ Go Live kapalı"),
          "stream", config_.value("go_live", true) ? Violet : Dim);
-  y += 2;
+  y += 9;
   if (y < a.y + a.h - 5) {
     bool recording = voice_.value("recording", false);
     c.box({a.x + 2, y, card_w, 5}, recording ? "KAYIT ETKİN" : "KAYIT",
@@ -1588,11 +1728,30 @@ void App::draw_modal(Canvas &c) {
   if (prompt_kind_.empty())
     return;
   int w = std::min(c.width - 4, 82),
-      h = prompt_kind_ == "palette"   ? std::min(19, c.height - 5)
+      h = prompt_kind_ == "palette" || prompt_kind_ == "capture"
+              ? std::min(19, c.height - 5)
           : prompt_kind_ == "profile" ? std::min(20, c.height - 5)
                                       : 9;
   Rect a{(c.width - w) / 2, std::max(1, (c.height - h) / 3), w, h};
   c.box(a, prompt_title_, Accent, Raised);
+  if (prompt_kind_ == "capture") {
+    const int room = a.h - 5;
+    modal_index_ = std::clamp(modal_index_, 0,
+                              std::max(0, int(capture_choices_.size()) - 1));
+    const int start = std::max(0, modal_index_ - room + 1);
+    for (int row = 0; row < room && start + row < int(capture_choices_.size());
+         ++row) {
+      const int index = start + row, y = a.y + 2 + row;
+      const auto bg = index == modal_index_ ? Selected : Raised;
+      c.fill({a.x + 2, y, a.w - 4, 1}, bg);
+      c.put(a.x + 3, y, capture_choices_[size_t(index)].name, White, bg,
+            a.w - 6);
+      hits_.push_back({{a.x + 2, y, a.w - 4, 1}, "capture", index});
+    }
+    c.put(a.x + 3, a.y + a.h - 2, "Tıkla veya Enter ile başlat · Esc iptal",
+          Accent, Raised, a.w - 6);
+    return;
+  }
   if (prompt_kind_ == "profile") {
     auto u = profile_.value("user", Json::object());
     c.put(a.x + 3, a.y + 2, str(u, "global_name", str(u, "username")), White,
@@ -2010,6 +2169,58 @@ void App::self_test() {
               media_app.media_active_ &&
               media_app.voice_.value("recording", false),
           "Output toggles left voice or interrupted recording");
+  auto click = [&](const std::string &action) {
+    media_app.set_view(1);
+    media_app.render(100, 30);
+    auto hit =
+        std::find_if(media_app.hits_.begin(), media_app.hits_.end(),
+                     [&](const Hit &entry) { return entry.action == action; });
+    require(hit != media_app.hits_.end(),
+            "Media control missing from voice panel");
+    Input input;
+    input.mouse = true;
+    input.x = hit->rect.x + 1;
+    input.y = hit->rect.y;
+    media_app.input(input);
+  };
+  click("files_off");
+  require(str(media_app.config_, "audio_source").empty() &&
+              str(media_app.config_, "video_source").empty() &&
+              media_app.media_active_ &&
+              media_app.voice_.value("recording", false),
+          "One-click file stop affected the voice session");
+  click("microphone");
+  require(str(media_app.config_, "audio_source").empty(),
+          "Opening microphone picker enabled capture without selection");
+  click("capture");
+  require(str(media_app.config_, "audio_format") == "dshow",
+          "Microphone selection did not switch the audio input");
+  click("webcam");
+  media_app.input({"ENTER"});
+  require(str(media_app.config_, "video_format") == "dshow" &&
+              media_app.config_.value("camera", false) &&
+              !media_app.config_.value("go_live", true),
+          "Camera selection did not use camera output");
+  click("screen");
+  media_app.input({"ESC"});
+  require(str(media_app.config_, "video_format") == "dshow",
+          "Cancelling screen picker changed the camera");
+  click("window");
+  click("capture");
+  require(str(media_app.config_, "video_format") == "gdigrab" &&
+              !media_app.config_.value("camera", true) &&
+              media_app.config_.value("go_live", false),
+          "Window selection did not switch camera to Go Live");
+  click("files_off");
+  require(str(media_app.config_, "video_format") == "gdigrab" &&
+              str(media_app.config_, "audio_format") == "dshow",
+          "File stop disabled a live input");
+  click("video_off");
+  require(str(media_app.config_, "video_source").empty() &&
+              str(media_app.config_, "audio_format") == "dshow" &&
+              !media_app.config_.value("go_live", true) &&
+              media_app.media_active_,
+          "Stopping Go Live affected the microphone or voice connection");
   protected_app.seed_demo();
   protected_app.input({"ENTER"});
   protected_app.input({"", "korunacak taslak"});

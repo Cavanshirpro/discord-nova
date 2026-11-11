@@ -58,6 +58,38 @@ static discord::ClientOptions tui_options(discord::ClientOptions options) {
   options.message_cache_size = 0;
   return options;
 }
+static std::optional<discord::MediaInput> source_input(const Json &data,
+                                                       const char *kind) {
+  const std::string prefix(kind);
+  const auto source = prefix + "_source", format = prefix + "_format";
+  if (!data.contains(source))
+    return {};
+  return discord::MediaInput{str(data, source.c_str()),
+                             str(data, format.c_str())};
+}
+static Json source_state(const discord::MediaOptions &options) {
+  return {{"video_source", options.video_source},
+          {"video_format", options.video_format},
+          {"audio_source", options.audio_source},
+          {"audio_format", options.audio_format},
+          {"camera", options.camera},
+          {"go_live", options.go_live}};
+}
+static void read_source_state(discord::MediaOptions &options,
+                              const Json &data) {
+  if (auto video = source_input(data, "video")) {
+    options.video_source = std::move(video->source);
+    options.video_format = std::move(video->format);
+  }
+  if (auto audio = source_input(data, "audio")) {
+    options.audio_source = std::move(audio->source);
+    options.audio_format = std::move(audio->format);
+  }
+  options.camera = data.value("camera", options.camera);
+  options.go_live = data.value("go_live", options.go_live);
+  if (options.video_source.empty())
+    options.camera = options.go_live = false;
+}
 struct Backend::Impl {
   discord::Client api, live;
   std::string token, me;
@@ -81,8 +113,8 @@ struct Backend::Impl {
   bool started = false;
   Impl(Json config, std::string value, std::filesystem::path root,
        const discord::ClientOptions &options)
-      : api(tui_options(options)), live(tui_options(options)), token(std::move(value)),
-        recordings(std::move(root)) {
+      : api(tui_options(options)), live(tui_options(options)),
+        token(std::move(value)), recordings(std::move(root)) {
     media_options.transport = options;
     media_options.guild_id = config.at("guild_id").get<discord::Snowflake>();
     media_options.channel_id =
@@ -218,7 +250,8 @@ struct Backend::Impl {
   }
   void start_media(std::string guild, std::string channel) {
     if (!discord::MediaSession::available())
-      throw discord::Error("Bu derlemede ses/video kapalı. NOVA_NATIVE_MEDIA=ON ile derle.");
+      throw discord::Error(
+          "Bu derlemede ses/video kapalı. NOVA_NATIVE_MEDIA=ON ile derle.");
     std::shared_ptr<discord::MediaSession> old;
     {
       std::lock_guard lock(media_mutex);
@@ -254,25 +287,42 @@ struct Backend::Impl {
     media_thread = std::jthread([this, session] {
       try {
         session->run(token, [this](const Json &event) {
-          if (str(event, "event") == "snapshot") {
+          auto name = str(event, "event");
+          if (name == "snapshot" || name == "sources_changed" ||
+              name == "outputs_changed") {
             std::lock_guard lock(media_mutex);
-            media_options.guild_id =
-                event.at("guild_id").get<discord::Snowflake>();
-            media_options.channel_id =
-                event.at("channel_id").get<discord::Snowflake>();
-            media_options.video_source = str(event, "video_source");
-            media_options.audio_source = str(event, "audio_source");
-            media_options.muted = event.value("self_mute", false);
-            media_options.play_received_audio =
-                event.value("play_received_audio", false);
+            read_source_state(media_options, event);
+            if (name == "snapshot") {
+              media_options.guild_id =
+                  event.at("guild_id").get<discord::Snowflake>();
+              media_options.channel_id =
+                  event.at("channel_id").get<discord::Snowflake>();
+              media_options.muted = event.value("self_mute", false);
+              media_options.play_received_audio =
+                  event.value("play_received_audio", false);
+            }
           }
           post({{"type", "media"}, {"data", event}});
         });
       } catch (const std::exception &e) {
         error(e, "media");
       }
-      media_alive = false;
-      post({{"type", "media_stopped"}});
+      Json preferences;
+      {
+        std::lock_guard lock(media_mutex);
+        if (!media_options.video_format.empty()) {
+          media_options.video_format.clear();
+          media_options.video_source.clear();
+          media_options.camera = media_options.go_live = false;
+        }
+        if (!media_options.audio_format.empty()) {
+          media_options.audio_format.clear();
+          media_options.audio_source.clear();
+        }
+        preferences = source_state(media_options);
+        media_alive = false;
+      }
+      post({{"type", "media_stopped"}, {"data", preferences}});
     });
   }
 };
@@ -539,32 +589,48 @@ void Backend::media(std::string action, Json data) {
       return;
     }
     if (action == "mode") {
-      {
-        std::lock_guard lock(p->media_mutex);
-        p->media_options.camera = data.value("camera", true);
-        p->media_options.go_live = data.value("go_live", true);
-      }
       if (p->media_alive)
-        p->current()->set_outputs(data.value("camera", true),
-                                  data.value("go_live", true));
-      else
+        p->current()->set_outputs(data.at("camera").get<bool>(),
+                                  data.at("go_live").get<bool>());
+      else {
+        std::lock_guard lock(p->media_mutex);
+        read_source_state(p->media_options, data);
         p->post({{"type", "media_preferences"},
-                 {"data",
-                  {{"camera", data.value("camera", true)},
-                   {"go_live", data.value("go_live", true)}}}});
+                 {"data", source_state(p->media_options)}});
+      }
       return;
     }
-    if (!p->media_alive &&
-        (action == "sources" || action == "mute" || action == "playback")) {
+    if (action == "sources") {
+      auto video = source_input(data, "video"),
+           audio = source_input(data, "audio");
+      if (p->media_alive) {
+        auto flag = [&](const char *key) -> std::optional<bool> {
+          if (!data.contains(key))
+            return {};
+          return data.at(key).get<bool>();
+        };
+        p->current()->set_inputs(std::move(video), std::move(audio),
+                                 flag("camera"), flag("go_live"));
+      } else {
+        if ((video && !video->format.empty()) ||
+            (audio && !audio->format.empty()))
+          throw discord::Error(
+              "Canlı kaynak seçmeden önce ses kanalına katıl.");
+        Json preferences;
+        {
+          std::lock_guard lock(p->media_mutex);
+          read_source_state(p->media_options, data);
+          preferences = source_state(p->media_options);
+        }
+        p->post({{"type", "media_preferences"}, {"data", preferences}});
+      }
+      return;
+    }
+    if (!p->media_alive && (action == "mute" || action == "playback")) {
       Json preferences = Json::object();
       {
         std::lock_guard lock(p->media_mutex);
-        if (action == "sources") {
-          p->media_options.video_source = str(data, "video");
-          p->media_options.audio_source = str(data, "audio");
-          preferences["video_source"] = p->media_options.video_source;
-          preferences["audio_source"] = p->media_options.audio_source;
-        } else if (action == "mute") {
+        if (action == "mute") {
           p->media_options.muted = data.at("value").get<bool>();
           preferences["muted"] = p->media_options.muted;
         } else {
@@ -583,8 +649,6 @@ void Backend::media(std::string action, Json data) {
       session->set_muted(data.at("value").get<bool>());
     else if (action == "playback")
       session->set_audio_playback(data.at("value").get<bool>());
-    else if (action == "sources")
-      session->set_sources(str(data, "video"), str(data, "audio"));
     else if (action == "record")
       session->record(p->recordings / str(data, "name"),
                       data.value("audio", 20), data.value("video", 10));

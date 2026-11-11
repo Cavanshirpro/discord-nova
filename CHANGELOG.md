@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add one-click file stop and Windows microphone, camera, window and desktop
+  sharing controls to the native TUI voice panel.
+
 - Fix server/channel loading with compressed REST responses in browser profiles.
 - Show channel history permission failures separately from connection failures.
 - Cache wrapped chat lines, redraw only on changes, and avoid duplicate SDK history.
