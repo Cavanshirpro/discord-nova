@@ -37,3 +37,7 @@ Use the YoungLion security review approach within authorized scope. Trace data a
 - For new UI foundations offer reachable Light, Dark and System modes, persist the selection and follow OS changes in System. Use semantic tokens. Localize from the first language with stable keys, interpolation, fallback, locale formatting and glyph checks. Show a language selector only when there is a choice. Preserve existing catalogs and platform conventions.
 - Separate editable prose (Markdown), diagrams (MMD), structured content and translations (JSON where appropriate) from behavior. Preserve live API or CMS ownership. Validate content and render it safely. Keep authorization outside the client.
 - Verify the primary journey, loading, empty, error, disabled and success states, late responses, navigation, focus and retained input. Exercise narrow and wide layouts, large text, contrast, keyboard, touch and reduced motion as applicable. Fix overflow at its source. Defer expensive decoration. Keep narrow repairs scoped and report unverified devices or remaining gaps. Deliver working behavior and usage notes.
+
+## Contributor checks
+
+Discuss large changes in an issue. Keep connection configuration in nova_core and the original terminal model in src/tui. Never add a second networking library. Fix protocol defects upstream before changing the pin. Preserve drafts, bounded memory and worker shutdown. Build enabled interfaces and run CTest per preset with offline fixtures. Plugin support remains deferred.
