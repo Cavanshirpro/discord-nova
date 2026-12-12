@@ -33,3 +33,21 @@ the Qt GUI currently has a smaller feature set.
 - Do not promise ABI compatibility before a versioned interface exists.
 
 These are development directions, not dated delivery commitments.
+
+## Verification plan
+
+Baseline `bc8e28b34b`. Read the [architecture preamble](ARCHITECTURE.md#system-boundary) and [agent rules](AGENTS.md). These proposed checks track evidence separately from feature delivery. Existing release plans and policies retain their priority.
+
+Start with 1.1. Use its baseline for downstream comparisons. Within each group establish the normal case before the edge case. Record revision, environment, path, input and observed result beside each completed leaf. Keep partial work open and add child IDs without renumbering. Recheck parents after every change.
+
+- [ ] 1.0 Message state — [contract](ARCHITECTURE.md#L15-L19)
+  - [ ] 1.1 Replay create and edit fixtures and verify a single updated message. [Evidence criteria](ARCHITECTURE.md#L21-L23)
+  - [ ] 1.2 Replay a delete before an older refresh and verify no stale resurrection. [Evidence criteria](ARCHITECTURE.md#L25-L27)
+
+- [ ] 2.0 Front-end parity — [contract](ARCHITECTURE.md#L29-L33)
+  - [ ] 2.1 Compare channel navigation and history selection in both demo views. [Evidence criteria](ARCHITECTURE.md#L35-L37)
+  - [ ] 2.2 Switch rapidly between channels and verify late history cannot populate the wrong view. [Evidence criteria](ARCHITECTURE.md#L39-L41)
+
+- [ ] 3.0 Capture controls — [contract](ARCHITECTURE.md#L43-L47)
+  - [ ] 3.1 Use a synthetic input and check start and stop indicators follow user actions. [Evidence criteria](ARCHITECTURE.md#L49-L51)
+  - [ ] 3.2 Cancel a session and check the input is released and the status clears. [Evidence criteria](ARCHITECTURE.md#L53-L55)
